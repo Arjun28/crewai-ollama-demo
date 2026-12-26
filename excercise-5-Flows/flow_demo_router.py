@@ -7,13 +7,17 @@
 # It tells CrewAI the possible route names. This also helps CrewAI display the branches when you visualize your Flow.
 
 
+
 from typing import Literal
 
-from crewai import LLM
+from crewai import Agent, Task, Crew, Process, LLM
 from crewai.flow import Flow, start, listen, router
 
 
-# 1. Connect to local Ollama Qwen
+# ==========================================
+# 1. CONNECT TO LOCAL OLLAMA QWEN
+# ==========================================
+
 local_llm = LLM(
     model="qwen2.5-coder:1.5b",
     base_url="http://localhost:11434/v1",
@@ -23,26 +27,33 @@ local_llm = LLM(
 )
 
 
-# 2. Create the AI-powered Flow
-class AIRouterFlow(Flow):
+# ==========================================
+# 2. CREATE THE FLOW
+# ==========================================
 
-    # STEP 1: Get topic from user
+class PythonTutorFlow(Flow):
+
+    # STEP 1: Receive topic
     @start()
     def get_topic(self):
-        print("\nSTEP 1: Receive topic")
 
-        topic = input("Enter a Python topic: ").strip()
+        topic = input("\nEnter a Python topic: ").strip()
 
         self.state["topic"] = topic
+
+        print("\nTopic received:", topic)
 
         return topic
 
 
-    # STEP 2: Ask Qwen to classify the topic
+    # ======================================
+    # STEP 2: QWEN CLASSIFIES THE TOPIC
+    # ======================================
+
     @listen(get_topic)
     def classify_topic(self, topic):
 
-        print("\nSTEP 2: Qwen is classifying your topic...")
+        print("\nQwen is classifying the topic...")
 
         messages = [
             {
@@ -50,28 +61,22 @@ class AIRouterFlow(Flow):
                 "content": """
 You are a Python topic classifier.
 
-Classify the user's topic into exactly ONE category:
+Choose exactly one category:
 
 beginner:
-Basic Python concepts such as variables, loops,
-lists, dictionaries, and functions.
+Variables, loops, lists, dictionaries,
+basic functions and basic syntax.
 
 advanced:
-Advanced Python concepts such as decorators,
-generators, asynchronous programming,
-multithreading, and metaclasses.
+Decorators, generators, multithreading,
+async programming, metaclasses.
 
 unknown:
-Topics that are not Python programming topics,
-or topics you cannot confidently classify.
+Non-Python topics or topics that cannot
+be confidently classified.
 
-Return ONLY one word:
-beginner
-advanced
-or
-unknown
-
-Do not explain your answer.
+Return only one word:
+beginner, advanced, or unknown.
 """
             },
             {
@@ -84,13 +89,12 @@ Do not explain your answer.
 
         raw_result = str(response).strip().lower()
 
-        print("Qwen response:", raw_result)
+        print("Qwen classification:", raw_result)
 
-        # Accept only the three expected categories.
-        # If the response is unclear, use the safe fallback.
-        first_word = raw_result.split()[0].strip(
-            ".,:;\"'`"
-        ) if raw_result else ""
+        first_word = (
+            raw_result.split()[0].strip(".,:;\"'`")
+            if raw_result else ""
+        )
 
         if first_word in ["beginner", "advanced", "unknown"]:
             category = first_word
@@ -99,67 +103,165 @@ Do not explain your answer.
 
         self.state["category"] = category
 
-        print("Detected category:", category)
-
         return category
 
 
-    # STEP 3: CrewAI chooses the route
+    # ======================================
+    # STEP 3: ROUTE TO THE RIGHT AGENT
+    # ======================================
+
     @router(classify_topic)
-    def choose_route(self) -> Literal[
+    def choose_agent(self) -> Literal[
         "beginner", "advanced", "unknown"
     ]:
 
         category = self.state["category"]
 
-        print("\nSTEP 3: CrewAI routing...")
-        print("Selected route:", category)
+        print("\nSelected agent branch:", category)
 
         return category
 
 
-    # STEP 4A: Beginner route
+    # ======================================
+    # STEP 4A: BEGINNER AGENT BRANCH
+    # ======================================
+
     @listen("beginner")
-    def beginner_path(self):
+    def beginner_agent(self):
 
         topic = self.state["topic"]
 
-        print("\nBEGINNER LEARNING PATH")
-        print("Prepare a simple explanation for:", topic)
+        print("\nStarting Beginner Teacher Agent...")
 
-        return f"Beginner path selected for: {topic}"
+        beginner_teacher = Agent(
+            role="Beginner Python Teacher",
+            goal="Teach Python topics in very simple language",
+            backstory=(
+                "You are a friendly Python teacher. "
+                "You teach complete beginners using "
+                "small examples and simple explanations."
+            ),
+            llm=local_llm,
+            verbose=True
+        )
+
+        beginner_task = Task(
+            description=(
+                f"Teach the Python topic: {topic}. "
+                "Assume the learner is a complete beginner. "
+                "Explain the concept simply. "
+                "Give two easy Python code examples. "
+                "Explain each example and provide a short exercise."
+            ),
+            expected_output=(
+                "A beginner-friendly lesson with explanations, "
+                "two code examples and one exercise."
+            ),
+            agent=beginner_teacher
+        )
+
+        beginner_crew = Crew(
+            agents=[beginner_teacher],
+            tasks=[beginner_task],
+            process=Process.sequential,
+            verbose=True
+        )
+
+        result = beginner_crew.kickoff()
+
+        self.state["lesson"] = result.raw
+
+        print("\n========== BEGINNER LESSON ==========")
+        print(result.raw)
+
+        return result.raw
 
 
-    # STEP 4B: Advanced route
+    # ======================================
+    # STEP 4B: ADVANCED AGENT BRANCH
+    # ======================================
+
     @listen("advanced")
-    def advanced_path(self):
+    def advanced_agent(self):
 
         topic = self.state["topic"]
 
-        print("\nADVANCED LEARNING PATH")
-        print("Prepare a technical explanation for:", topic)
+        print("\nStarting Advanced Python Teacher Agent...")
 
-        return f"Advanced path selected for: {topic}"
+        advanced_teacher = Agent(
+            role="Advanced Python Expert",
+            goal="Explain advanced Python concepts technically",
+            backstory=(
+                "You are an experienced Python developer. "
+                "You explain advanced concepts with "
+                "technical details and practical examples."
+            ),
+            llm=local_llm,
+            verbose=True
+        )
+
+        advanced_task = Task(
+            description=(
+                f"Teach the advanced Python topic: {topic}. "
+                "Explain how it works internally where relevant. "
+                "Give two practical code examples. "
+                "Discuss common mistakes and best practices."
+            ),
+            expected_output=(
+                "An advanced technical tutorial with "
+                "two code examples and best practices."
+            ),
+            agent=advanced_teacher
+        )
+
+        advanced_crew = Crew(
+            agents=[advanced_teacher],
+            tasks=[advanced_task],
+            process=Process.sequential,
+            verbose=True
+        )
+
+        result = advanced_crew.kickoff()
+
+        self.state["lesson"] = result.raw
+
+        print("\n========== ADVANCED LESSON ==========")
+        print(result.raw)
+
+        return result.raw
 
 
-    # STEP 4C: Unknown route
+    # ======================================
+    # STEP 4C: UNKNOWN TOPIC BRANCH
+    # ======================================
+
     @listen("unknown")
-    def unknown_path(self):
+    def unknown_agent(self):
 
-        topic = self.state["topic"]
+        print("\nTopic could not be classified.")
+        print("Please enter a recognizable Python topic.")
 
-        print("\nUNKNOWN TOPIC PATH")
-        print("Could not classify:", topic)
+        self.state["lesson"] = (
+            "Unknown topic. Please try another Python topic."
+        )
 
-        return "Please enter a recognizable Python topic."
+        return self.state["lesson"]
 
 
-# 3. Start the Flow
+# ==========================================
+# 5. RUN THE FLOW
+# ==========================================
+
 if __name__ == "__main__":
 
-    flow = AIRouterFlow()
+    flow = PythonTutorFlow()
 
-    result = flow.kickoff()
+    flow.kickoff()
 
-    print("\n========== FINAL RESULT ==========")
-    print(result)
+    print("\n========== FLOW FINISHED ==========")
+
+    print("Topic:", flow.state["topic"])
+    print("Category:", flow.state["category"])
+
+    print("\n========== FINAL LESSON ==========")
+    print(flow.state["lesson"])
